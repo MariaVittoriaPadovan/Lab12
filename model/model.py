@@ -88,3 +88,35 @@ class Model:
 
     """Implementare la parte di ricerca del cammino minimo"""
     # TODO
+
+    def get_cammino_minimo(self, soglia):
+        Gf = nx.Graph() #costruisco un nuovo grafo
+
+        #scorro tutti gli archi del grafo originale G, tengo solo quelli con peso maggiore
+        #della soglia e li inserisco nel nuovo grafo filtrato Gf
+        for u, v, data in self.G.edges(data=True):
+            if data["weight"] > soglia:
+                Gf.add_edge(u, v, weight=data["weight"])
+
+        cammino_migliore = []
+        peso_migliore = float("inf") #inizializzo a +infito per poter confrontare senza problemi
+
+        for nodo in Gf.nodes: #nodo di partenza, ogni nodo viene considerato come possibile sorgente
+            distanze, percorsi = nx.single_source_dijkstra(Gf, nodo, weight="weight")
+            '''
+            Dijkstra calcola:
+                distanze ->è un dizionario che dice peso totale minimo dalla sorgente a ogni nodo
+                percorsi->è un dizionario che dice qual è il cammino minimo per arrivare dalla sorgente a ogni nodo
+            '''
+
+            for destinazione, cammino in percorsi.items(): #scorro tutti i cammini minimi che partono dalla sorgente
+                if len(cammino) >= 3:   #almeno 2 archi(3 nodi)
+                    peso = distanze[destinazione]
+
+                    if peso < peso_migliore:
+                        peso_migliore = peso
+                        cammino_migliore = cammino
+
+        return cammino_migliore
+
+
