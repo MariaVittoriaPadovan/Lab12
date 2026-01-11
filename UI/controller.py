@@ -48,43 +48,20 @@ class Controller:
     """Implementare la parte di ricerca del cammino minimo"""
     # TODO
 
-    def handle_cammino_minimo(self, e):
+    def handle_cammini(self, e):
+        """Callback per il pulsante 'Cammino Minimo'."""
         try:
             soglia = float(self._view.txt_soglia.value)
         except:
-            self._view.show_alert("Inserisci una soglia valida.")
+            self._view.show_alert("Inserisci un numero valido per la soglia.")
             return
 
-        cammino = self._model.get_cammino_minimo(soglia)
-
+        cammino = self._model.shortest_path_dijkstra(soglia)
         self._view.lista_visualizzazione_3.controls.clear()
-
-        if not cammino:
+        self._view.lista_visualizzazione_3.controls.append(ft.Text("Cammino minimo:"))
+        for edge in cammino:
+            print(edge[0])
             self._view.lista_visualizzazione_3.controls.append(
-                ft.Text("Nessun cammino valido trovato.")
-            )
-        else:
-            self._view.lista_visualizzazione_3.controls.append(
-                ft.Text("Cammino minimo trovato:")
-            )
-            # stampa degli ARCHI con peso
-            for i in range(len(cammino) - 1):
-                r1 = cammino[i]
-                r2 = cammino[i + 1]
-                peso = self._model.G[r1][r2]["weight"]
-
-                testo = (
-                    f"[{r1.id}] {r1.nome} ({r1.localita}) -> "
-                    f"[{r2.id}] {r2.nome} ({r2.localita}) "
-                    f"[peso: {peso}]"
-                )
-
-                self._view.lista_visualizzazione_3.controls.append(
-                    ft.Text(testo)
-                )
-
+                ft.Text(f"{edge[0]} --> {edge[1]} [peso: {edge[2]['weight']}]"))
         self._view.page.update()
-
-
-
 

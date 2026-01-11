@@ -1,13 +1,22 @@
 import networkx as nx
+from networkx.classes import neighbors
+
 from database.dao import DAO
+
+
+FATTORE_DIFFICOLTA= {'facile': 1.0, 'media': 1.5, 'difficile': 2.0} #mi serve per dopo
+#ho già associato una difficoltà ad un valore
 
 class Model:
     def __init__(self):
         """Definire le strutture dati utili"""
         # TODO
+        # !definisci SEMPRE dizionari/liste che riempirai dopo! (consiglio)
 
-        self.G = nx.Graph()
-        self._id_map = {}  # id → Rifugio
+        self.rifugi= None
+        self.connessioni = None
+        self.G = nx.DiGraph()
+
 
     def build_weighted_graph(self, year: int):
         """
@@ -17,28 +26,35 @@ class Model:
         """
         # TODO
 
+        self.rifugi= DAO.get_all_rifugi(year)
+        self.connessioni= DAO.get_connessioni(self.rifugi, year)
+
         self.G.clear()
-        self._id_map.clear()
 
-        rifugi = DAO.get_all_rifugi()
-        for r in rifugi:
-            self._id_map[r.id] = r
+        self.G.add_nodes_from(self.rifugi.values()) #i miei nodi sono definiti solo dai miei oggetti rifugio
 
-        connessioni = DAO.get_connessione_per_anno(year)
+        for c in self.connessioni.values():
+            r1, r2 = c.r1, c.r2 #i miei oggetti rifugio
+            peso= self._calcola_peso(c) #funzione che definisco io sotto
 
-        fattore_difficolta = {
-            "facile": 1,
-            "media": 1.5,
-            "difficile": 2
-        }
+            if peso is not None:
+                self.G.add_edge(r1, r2, weight=peso) #calcolo l'arco tra i due nodi a cui dò un peso
 
-        for c in connessioni:
-            r1 = self._id_map[c["id_rifugio1"]]
-            r2 = self._id_map[c["id_rifugio2"]]
 
-            peso = float(c["distanza"]) * fattore_difficolta[c["difficolta"]]
+    def _calcola_peso(self, connessione): #funzione definita da me
+        try:
+            distanza = float(connessione.distanza) #prendo la distanza di quella specifica connessione
+        except Exception:
+            return None
 
-            self.G.add_edge(r1, r2, weight=peso)
+        difficolta= connessione.difficolta
+        if difficolta not in FATTORE_DIFFICOLTA:
+            return None
+
+        fattore= FATTORE_DIFFICOLTA[difficolta]
+
+        return distanza * fattore
+
 
     def get_edges_weight_min_max(self):
         """
@@ -48,20 +64,20 @@ class Model:
         """
         # TODO
 
-        peso_min = float("inf") #peso_min=infinito, qualunque peso reale troverò sarà sicuramente più piccolo di infinito
-        peso_max = float("-inf")
+        #ottengo una lista di tutti i pesi del mio grafo e poi calcolo il minore e il maggiore
 
-        for u, v, data in self.G.edges(data=True): #data è un dizionario che contiene tutti gli attributi associati a quell’arco
+        pesi= [d['weight'] for _,_,d in self.G.edges(data=True)]
+        '''ciclo tutti gli edges del mio grafo ma self.G.edges(data=True) mi tira fuori tre elementi
+        (nodo di partenza, nodo di arrivo, peso dell'arco tra i due nodi)
+        se scrivo _,_,d sto dicendo che non mi interessa il valore dei primi due, mi interessa solo
+        il valore del peso
+        sta facendo il ciclo di tutti gli edges ritornando solo il pesoo, scartando tutto il resto'''
 
-            peso= data["weight"]
+        if not pesi: #se in pesi non c'è nulla
+            return None, None
 
-            if peso < peso_min:
-                peso_min = peso
+        return min(pesi), max(pesi)
 
-            if peso > peso_max:
-                peso_max = peso
-
-        return peso_min, peso_max
 
     def count_edges_by_threshold(self, soglia):
         """
@@ -72,51 +88,135 @@ class Model:
         """
         # TODO
 
-        numero_archi_minori = 0
-        numero_archi_maggiori = 0
+        minori= sum(1 for _,_,d in self.G.edges(data=True) if d['weight'] < soglia)
+        '''
+        ciclo su tutti gli edges del mio grafo, considero solo i pesi, se i pesi sono minori del valore soglia
+        allora sommo uno, se sono maggiori allora non li considero
+        '''
+        maggiori = sum(1 for _, _, d in self.G.edges(data=True) if d['weight'] > soglia)
 
-        for nodo1, nodo2, data in self.G.edges(data=True):
-            peso = data["weight"]
+        return minori, maggiori
 
-            if peso < soglia:
-                numero_archi_minori = numero_archi_minori + 1
-
-            if peso > soglia:
-                numero_archi_maggiori = numero_archi_maggiori + 1
-
-        return numero_archi_minori, numero_archi_maggiori
 
     """Implementare la parte di ricerca del cammino minimo"""
     # TODO
 
-    def get_cammino_minimo(self, soglia):
-        Gf = nx.Graph() #costruisco un nuovo grafo
+    def shortest_path_recursive(self, soglia):
+        self.sol_best_edges= [] #definisco la mia soluzione migliore come lista vuota
+        self.best_cost= float('inf') #sto dando un valore molto grande al mio miglior prezzo, così confronto senza problemi
 
-        #scorro tutti gli archi del grafo originale G, tengo solo quelli con peso maggiore
-        #della soglia e li inserisco nel nuovo grafo filtrato Gf
-        for u, v, data in self.G.edges(data=True):
-            if data["weight"] > soglia:
-                Gf.add_edge(u, v, weight=data["weight"])
+        for n in self._get_nodes(): #considero tutti i possibili nodi di partenza
+            partial= [n] # =partial_nodes   ha come unico elemento inizialmente il mio nodo di partenza
+            partial_edges= []
 
-        cammino_migliore = []
-        peso_migliore = float("inf") #inizializzo a +infito per poter confrontare senza problemi
+            self._ricorsione(partial, partial_edges, soglia) #lancio la ricorsione su tutti i nodi di partenza
 
-        for nodo in Gf.nodes: #nodo di partenza, ogni nodo viene considerato come possibile sorgente
-            distanze, percorsi = nx.single_source_dijkstra(Gf, nodo, weight="weight")
-            '''
-            Dijkstra calcola:
-                distanze ->è un dizionario che dice peso totale minimo dalla sorgente a ogni nodo
-                percorsi->è un dizionario che dice qual è il cammino minimo per arrivare dalla sorgente a ogni nodo
-            '''
+        return self.sol_best_edges
 
-            for destinazione, cammino in percorsi.items(): #scorro tutti i cammini minimi che partono dalla sorgente
-                if len(cammino) >= 3:   #almeno 2 archi(3 nodi)
-                    peso = distanze[destinazione]
 
-                    if peso < peso_migliore:
-                        peso_migliore = peso
-                        cammino_migliore = cammino
+    def _get_nodes(self):
+        return self.G.nodes()
 
-        return cammino_migliore
+
+    def _ricorsione(self, partial_nodes, partial_edges, soglia):
+
+        if partial_edges:
+            cost=self._compute_weight_path(partial_edges)
+
+            if cost >= self.best_cost: #conclusione
+                return
+
+        n_last= partial_nodes[-1]  #prendo il mio ultimo nodo che sarà il mio nodo di partenza per fare la ricorsione
+        neighs= self._get_admissible_neighbs(n_last, partial_nodes, soglia)
+
+        for v in neighs:
+            edge_attr= self.G.get_edge_data(n_last, v)  #prendo il peso
+            partial_nodes.append(v)
+            partial_edges.append(n_last, v, edge_attr)
+
+            self._ricorsione(partial_nodes, partial_edges, soglia) #rilancio la ricorsione con i valori aggiornati
+
+            #rimuovo l'ultimo elemento aggiunto
+            partial_edges.pop()
+            partial_nodes.pop()
+
+
+    def _compute_weight_path(self, edges):
+
+        total= 0
+
+        for _, _, attr in edges:
+            if attr: #se d esiste, quindi se c'è un valore
+                total += float(attr.get('weight', 0.0))
+
+        return total
+
+
+    def _get_admissible_neighbs(self, node, partial_nodes, soglia):
+        '''faccio un metodo per vedere quali nodi sono ammissibili nella procedura,
+        elimino quelli che o superano la soglia, o li ho già visitati
+        metodo per fare tutte le verifiche per vedere tutti i nodi possibili collegati al mio nodo di partenza'''
+
+        neighs= []
+
+        for v in self.G.neighbors(node): #ciclo tutti i vicini al nodo che ho passato da parametro
+            #verifiche
+            if v in partial_nodes: #se ho già esplorato il nodo v vicino a node
+                continue #passo oltre alle prossime verifiche, perché v non è valido
+
+            attr= self.G.get_edge_data(node, v)  #ottengo il peso di quello specifico arco (v è il nodo di arrivo, uno dei possibili nodi di arrivo)
+
+            if not attr: #se il peso non esiste
+                continue
+
+            w= attr.get('weight', None) #se non riesco a prendere il peso o non esiste mi restituisce None di default
+
+            if w is None: #se il peso è nullo
+                continue
+
+            if w > soglia: #se il peso è maggiore del valore soglia
+                neighs.append(v)
+
+        return neighs
+
+
+    def shortest_path_dijkstra(self, soglia):
+        """"
+        Restituisce la lista di nodi del cammino minimo (somma dei pesi minima) il cui percorso è fatto solo da archi
+        con peso >soglia (usa funzioni di NetworkX (Dijkstra)). Se non esiste alcun percorso valido restituisce [].
+        :param soglia: il cammino minimo individuato deve essere fatto da archi il cui peso deve essere >soglia
+        :return: il cammino minimo come lista di archi [(u,v,attr), ...] oppure []
+        """
+        # sottografo con soli archi validi
+        edges_ok = [(u, v) for u, v, attr in self.G.edges(data=True) if attr.get('weight', 0.0) > soglia] #verifica per vedere tutti i collegamenti ok, validi
+        if not edges_ok: #se non ci sono collegamenti validi
+            return []
+
+        H = self.G.edge_subgraph(edges_ok).copy() #creo un grafo con solo gli archi che mi servono
+        nodes = list(H.nodes)
+        if len(nodes) < 2: #escludo tutti i collegamenti minori di 2
+            return []
+
+        best_cost = float('inf')
+        best_edges = []
+
+        for src in nodes: #src è il grafo di partenza
+            lengths, paths = nx.single_source_dijkstra(H, src, weight='weight')
+            for dst, cost in lengths.items(): #dst = nodi di arrivo
+                if src.id >= dst.id or cost >= best_cost:
+                    continue
+                path_nodes = paths.get(dst)
+                if not path_nodes or len(path_nodes) < 3:
+                    continue
+                # converti nodi -> archi con attributi
+                edges_list = []
+                for u, v in zip(path_nodes, path_nodes[1:]):
+                    attr = H.get_edge_data(u, v) or self.G.get_edge_data(u, v)
+                    edges_list.append((u, v, attr))
+                best_cost = cost
+                best_edges = edges_list
+
+        return best_edges
+
 
 
